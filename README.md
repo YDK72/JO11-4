@@ -15,9 +15,10 @@ staat, per kwart.
 - Spelerslijst met aan-/afwezig per wedstrijd, spelers toevoegen/verwijderen.
 - Eén vaste keeper (standaard Nick) die automatisch wordt ingevuld, maar per
   kwart handmatig overschreven kan worden.
-- Per wedstrijd te kiezen: 4 kwarten van 15 minuten, of 8 blokken van 7,5
-  minuten (4 per helft). Wisselen kan op elk moment; van 4 naar 8 wordt elk
-  kwart over twee blokken gekopieerd.
+- Per wedstrijd te kiezen: 4 kwarten van 15 minuten, 6 blokken van 10 minuten
+  (3 per helft) of 8 blokken van 7,5 minuten (4 per helft). Wisselen kan op elk
+  moment; elke nieuwe periode neemt de opstelling over van de periode die op
+  dat moment liep (van 4 naar 8 wordt elk kwart dus over twee blokken gekopieerd).
 - **Primaire en secundaire positie** per speler, per wedstrijd aan te passen.
   Elke nieuwe wedstrijd begint met de **standaardlijst** (knop "Bewaar als
   standaard" legt de posities van de huidige wedstrijd vast; "Terug naar

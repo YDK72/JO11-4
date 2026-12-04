@@ -16,7 +16,8 @@ const ALLE_LIJNEN = ['keeper', 'verdediging', 'midden', 'aanval'];
 const LIJN_LABEL = { keeper: 'Keeper', verdediging: 'Verdediging', midden: 'Midden', aanval: 'Aanval' };
 const WEDSTRIJD_DUUR = 60; // minuten
 const KWART_DUUR = 15; // minuten; referentie-eenheid voor de posities-tellingen
-const STANDAARD_INDELING = 4; // 4 kwarten van 15 min; alternatief: 8 blokken van 7,5 min
+const STANDAARD_INDELING = 4; // 4 kwarten van 15 min; alternatieven: 6 blokken van 10 min (3 per helft) of 8 blokken van 7,5 min
+const INDELINGEN = [4, 6, 8];
 const MAANDEN = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
 
 const FORMATIES = [
@@ -52,7 +53,7 @@ function formatDatumNL(datumStr) {
 }
 
 function aantalPeriodes(wedstrijd) {
-  return wedstrijd.indeling === 8 ? 8 : 4;
+  return INDELINGEN.includes(wedstrijd.indeling) ? wedstrijd.indeling : 4;
 }
 
 function periodeDuur(wedstrijd) {
@@ -60,7 +61,7 @@ function periodeDuur(wedstrijd) {
 }
 
 function periodeWoord(wedstrijd) {
-  return aantalPeriodes(wedstrijd) === 8 ? 'blok' : 'kwart';
+  return aantalPeriodes(wedstrijd) === 4 ? 'kwart' : 'blok';
 }
 
 // 7.5 -> "7,5"; 15 -> "15"
@@ -157,16 +158,28 @@ function huidigeWedstrijd() {
   return state.wedstrijden.find(w => w.id === state.huidigeWedstrijdId) || state.wedstrijden[0];
 }
 
-// Wisselt tussen 4 kwarten en 8 blokken. Van 4 naar 8 wordt elk kwart over twee
-// blokken gekopieerd (niets gaat verloren); terug naar 4 blijft blok 1, 3, 5 en 7 over.
+// Wisselt tussen 4 kwarten, 6 blokken en 8 blokken. Elke nieuwe periode krijgt een kopie
+// van de oude periode die op het beginmoment ervan liep. Van 4 naar 8 wordt elk kwart dus
+// over twee blokken gekopieerd; terug naar 4 blijft blok 1, 3, 5 en 7 over.
 function zetIndeling(wedstrijd, nieuw) {
-  if (wedstrijd.indeling === nieuw) return;
-  if (nieuw === 8) {
-    wedstrijd.kwarten = wedstrijd.kwarten.flatMap(k => [k, JSON.parse(JSON.stringify(k))]);
-  } else {
-    wedstrijd.kwarten = wedstrijd.kwarten.filter((_, i) => i % 2 === 0);
-  }
+  const oud = aantalPeriodes(wedstrijd);
+  if (oud === nieuw && wedstrijd.indeling === nieuw) return;
+  const oudeKwarten = wedstrijd.kwarten;
+  wedstrijd.kwarten = Array.from({ length: nieuw }, (_, j) => {
+    const bron = oudeKwarten[Math.min(oud - 1, Math.floor((j * oud) / nieuw))];
+    return JSON.parse(JSON.stringify(bron));
+  });
   wedstrijd.indeling = nieuw;
+}
+
+function bronPeriodesTekst(oud, nieuw) {
+  const woord = oud === 4 ? 'kwart' : 'blok';
+  const nrs = Array.from({ length: nieuw }, (_, j) => Math.floor((j * oud) / nieuw) + 1);
+  return `${woord} ${nrs.slice(0, -1).join(', ')} en ${nrs[nrs.length - 1]}`;
+}
+
+function indelingNaam(n) {
+  return n === 4 ? '4 kwarten van 15 minuten' : n === 6 ? '6 blokken van 10 minuten (3 per helft)' : '8 blokken van 7,5 minuten (4 per helft)';
 }
 
 let standaardPosAangemaakt = false; // true als de migratie de standaardlijst nog moet laten opslaan
@@ -210,7 +223,7 @@ function migreerState() {
     if (!w.datum) w.datum = vandaag();
     if (!w.aanwezig) w.aanwezig = {};
     state.players.forEach(p => { if (w.aanwezig[p.id] == null) w.aanwezig[p.id] = true; });
-    if (w.indeling !== 8) w.indeling = 4;
+    if (!INDELINGEN.includes(w.indeling)) w.indeling = 4;
     if (!w.posities) w.posities = {};
     if (!Array.isArray(w.kwarten) || w.kwarten.length !== w.indeling) {
       w.kwarten = Array.from({ length: w.indeling }, () => nieuwKwart(STANDAARD_FORMATIE));
@@ -356,8 +369,12 @@ function renderWedstrijdKiezer() {
 
 document.getElementById('indelingSelect').addEventListener('change', e => {
   const wedstrijd = huidigeWedstrijd();
-  const nieuw = Number(e.target.value) === 8 ? 8 : 4;
-  if (nieuw === 4 && !confirm('Terug naar 4 kwarten van 15 minuten: van de 8 blokken blijven blok 1, 3, 5 en 7 over (als kwart 1 t/m 4). Doorgaan?')) {
+  const nieuw = INDELINGEN.includes(Number(e.target.value)) ? Number(e.target.value) : 4;
+  const oud = aantalPeriodes(wedstrijd);
+  // Van 4 kwarten naar 8 blokken gaat niets verloren; bij de andere overgangen wel iets
+  // (of verschuiven de wisselmomenten), dus dan eerst bevestigen.
+  const zonderVerlies = oud === 4 && nieuw === 8;
+  if (!zonderVerlies && !confirm(`Naar ${indelingNaam(nieuw)}: de opstelling wordt overgenomen uit ${bronPeriodesTekst(oud, nieuw)} (de periode die op dat moment liep). Controleer daarna de wissels. Doorgaan?`)) {
     e.target.value = String(aantalPeriodes(wedstrijd));
     return;
   }
@@ -583,7 +600,7 @@ function renderKwartTabs() {
   const woordHoofd = woord[0].toUpperCase() + woord.slice(1);
   for (let i = 0; i < aantal; i++) {
     const btn = document.createElement('button');
-    const helft2Begin = aantal === 8 && i === aantal / 2;
+    const helft2Begin = aantal !== 4 && i === aantal / 2;
     btn.className = 'kwart-tab' + (i === huidigKwartIndex ? ' actief' : '') + (helft2Begin ? ' nieuwe-helft' : '');
     btn.title = i < aantal / 2 ? '1e helft' : '2e helft';
     const start = i * duur;
@@ -592,7 +609,7 @@ function renderKwartTabs() {
     el.appendChild(btn);
   }
 
-  document.getElementById('kwartTitel').textContent = aantal === 8 ? 'Opstelling per blok (7,5 min)' : 'Opstelling per kwart';
+  document.getElementById('kwartTitel').textContent = aantal === 4 ? 'Opstelling per kwart' : `Opstelling per blok (${fmtGetal(duur)} min)`;
   document.getElementById('btnKopieerVorig').textContent = `⬅️ Kopieer vorig ${woord}`;
   document.getElementById('btnLeegKwart').textContent = `🗑️ Maak dit ${woord} leeg`;
   document.getElementById('btnGenereerPeriode').textContent = `➕ Genereer dit ${woord}`;
@@ -903,10 +920,12 @@ function renderPositiesAlle() {
   totaalKop.textContent = `Totaal — alle wedstrijden (${state.wedstrijden.length})`;
   totaalBlok.appendChild(totaalKop);
 
-  if (state.wedstrijden.some(w => aantalPeriodes(w) === 8)) {
+  const blokDuren = [...new Set(state.wedstrijden.filter(w => aantalPeriodes(w) !== 4).map(w => periodeDuur(w)))].sort((a, b) => a - b);
+  if (blokDuren.length) {
     const uitleg = document.createElement('p');
     uitleg.className = 'hint';
-    uitleg.textContent = 'Aantallen in kwarten van 15 minuten; een blok van 7,5 minuten telt als 0,5.';
+    uitleg.textContent = 'Aantallen in kwarten van 15 minuten; ' +
+      blokDuren.map(d => `een blok van ${fmtGetal(d)} minuten telt als ${fmtGetal(d / KWART_DUUR)}`).join(' en ') + '.';
     totaalBlok.appendChild(uitleg);
   }
 
@@ -1261,7 +1280,7 @@ function genereerPeriode(wedstrijd, i) {
   const ctx = maakGenereerContext(wedstrijd);
   const woord = periodeWoord(wedstrijd);
   const woordHoofd = woord[0].toUpperCase() + woord.slice(1);
-  const meervoud = aantalPeriodes(wedstrijd) === 8 ? 'blokken' : 'kwarten';
+  const meervoud = aantalPeriodes(wedstrijd) === 4 ? 'kwarten' : 'blokken';
   const { vergrendeld } = planPeriode(wedstrijd, i, ctx);
   if (i > 0) werkBankKleurBij(wedstrijd, i - 1);
   werkBankKleurBij(wedstrijd, i);
@@ -1308,7 +1327,7 @@ document.getElementById('btnGenereer').addEventListener('click', () => {
   }
   const heeftOpstelling = wedstrijd.kwarten.some(k =>
     LIJNEN.some(lijn => k.opstelling[lijn].some(Boolean)));
-  if (heeftOpstelling && !confirm(`Dit overschrijft de opstelling van alle ${aantalPeriodes(wedstrijd)} ${aantalPeriodes(wedstrijd) === 8 ? 'blokken' : 'kwarten'} van deze wedstrijd. Je kunt daarna alles nog zelf aanpassen. Doorgaan?`)) return;
+  if (heeftOpstelling && !confirm(`Dit overschrijft de opstelling van alle ${aantalPeriodes(wedstrijd)} ${aantalPeriodes(wedstrijd) === 4 ? 'kwarten' : 'blokken'} van deze wedstrijd. Je kunt daarna alles nog zelf aanpassen. Doorgaan?`)) return;
   const tekst = genereerOpstelling(wedstrijd);
   huidigKwartIndex = 0;
   opslaan();
@@ -1348,7 +1367,7 @@ function analyseHaalbaarheid(wedstrijd) {
   const pool = aanwezig.filter(p => p !== vast);
   const f = formatieVinden(wedstrijd.kwarten[0].formatie);
   const periodes = aantalPeriodes(wedstrijd);
-  const meervoud = periodes === 8 ? 'blokken' : 'kwarten';
+  const meervoud = periodes === 4 ? 'kwarten' : 'blokken';
   const plekken = { verdediging: f.verdediging, midden: f.midden, aanval: f.aanval, keeper: 1 };
   const lijnen = LIJNEN.concat(vast ? [] : ['keeper']);
   const totaal = lijnen.reduce((som, l) => som + plekken[l], 0);
